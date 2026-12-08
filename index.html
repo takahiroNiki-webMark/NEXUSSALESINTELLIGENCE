@@ -1,0 +1,1692 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#050814">
+<title>NEXUS-SALES-INTELLIGENCE</title>
+<link rel="manifest" href="manifest.json">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="NEXUS">
+<script>
+// Completely offline custom Canvas rendering engine (zero Chart.js CDN dependency)
+const __axisFmt = v => { const n = Math.round(Number(v) * 100) / 100; return Number.isFinite(n) ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : "0"; };
+class OfflineChart {
+  constructor(canvas, cfg) {
+    this.canvas = canvas;
+    this.cfg = cfg;
+    this._rafId = null;
+    this.resizeHandler = () => this._scheduleDraw();
+    window.addEventListener("resize", this.resizeHandler);
+    if (typeof ResizeObserver !== "undefined" && this.canvas?.parentElement) {
+      this.ro = new ResizeObserver(() => this._scheduleDraw());
+      this.ro.observe(this.canvas.parentElement);
+    }
+    this.draw();
+  }
+  _scheduleDraw() {
+    if (this._rafId) cancelAnimationFrame(this._rafId);
+    this._rafId = requestAnimationFrame(() => {
+      this._rafId = null;
+      this.draw();
+    });
+  }
+  destroy() {
+    if (this._rafId) cancelAnimationFrame(this._rafId);
+    window.removeEventListener("resize", this.resizeHandler);
+    if (this.ro) {
+      this.ro.disconnect();
+      this.ro = null;
+    }
+  }
+  draw() {
+    if (!this.canvas || !this.canvas.isConnected) return;
+    const parentW = this.canvas.parentElement ? this.canvas.parentElement.clientWidth : 0;
+    const rectW = this.canvas.getBoundingClientRect().width;
+    const rawW = parentW > 0 ? parentW : rectW;
+    const cssW = Math.max(240, Math.floor(rawW || 500));
+    const attrH = Number(this.canvas.getAttribute("height")) || 170;
+    const cssH = Math.max(120, Math.min(340, Math.round(attrH * 1.35)));
+    const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
+
+    this.canvas.style.width = "100%";
+    this.canvas.style.display = "block";
+    this.canvas.style.height = cssH + "px";
+    this.canvas.width = Math.round(cssW * dpr);
+    this.canvas.height = Math.round(cssH * dpr);
+
+    const ctx = this.canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    const type = this.cfg?.type || "bar";
+    const labels = this.cfg?.data?.labels || [];
+    const datasets = this.cfg?.data?.datasets || [];
+    if (!labels.length || !datasets.length) return;
+
+    if (type === "bar" && this.cfg?.options?.indexAxis === "y") {
+      this._drawHBar(ctx, cssW, cssH, labels, datasets[0]);
+    } else if (type === "line") {
+      this._drawLine(ctx, cssW, cssH, labels, datasets);
+    }
+  }
+  _drawHBar(ctx, w, h, labels, ds) {
+    const vals = (ds.data || []).map(v => Number(v) || 0);
+    const maxVal = Math.max(1, ...vals);
+    const padL = 165, padR = 72, padT = 10, padB = 22;
+    const plotW = Math.max(60, w - padL - padR);
+    const plotH = Math.max(40, h - padT - padB);
+    const rowH = plotH / labels.length;
+    const barH = Math.max(8, Math.min(20, rowH * 0.62));
+
+    ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.textBaseline = "middle";
+
+    [0, 0.5, 1].forEach(ratio => {
+      const gx = padL + plotW * ratio;
+      ctx.strokeStyle = "rgba(0, 240, 255, 0.12)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(gx, padT);
+      ctx.lineTo(gx, padT + plotH);
+      ctx.stroke();
+
+      ctx.fillStyle = "#8ca3c7";
+      ctx.textAlign = "center";
+      ctx.fillText(__axisFmt(maxVal * ratio), gx, h - 8);
+    });
+
+    labels.forEach((lbl, idx) => {
+      const yCenter = padT + rowH * (idx + 0.5);
+      const val = vals[idx] || 0;
+      const bw = Math.max(2, (val / maxVal) * plotW);
+
+      const shortLbl = String(lbl).length > 22 ? String(lbl).slice(0, 21) + "…" : String(lbl);
+      ctx.fillStyle = "#c8daf5";
+      ctx.textAlign = "right";
+      ctx.fillText(shortLbl, padL - 8, yCenter);
+
+      ctx.fillStyle = ds.backgroundColor || "rgba(0, 240, 255, 0.55)";
+      ctx.strokeStyle = ds.borderColor || "#00f0ff";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.rect(padL, yCenter - barH / 2, bw, barH);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#e6f1ff";
+      ctx.textAlign = "left";
+      ctx.fillText(__axisFmt(val), padL + bw + 6, yCenter);
+    });
+  }
+  _drawLine(ctx, w, h, labels, datasets) {
+    const allNums = [];
+    datasets.forEach(d => (d.data || []).forEach(v => {
+      if (typeof v === "number" && Number.isFinite(v)) allNums.push(v);
+    }));
+    const maxVal = Math.max(1, ...(allNums.length ? allNums : [100]));
+    ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    const maxYLabel = __axisFmt(maxVal);
+    const measuredYWidth = ctx.measureText(maxYLabel).width;
+    const padL = Math.max(76, Math.ceil(measuredYWidth + 18));
+    const padR = 24, padT = 38, padB = 34;
+    const plotW = Math.max(80, w - padL - padR);
+    const plotH = Math.max(50, h - padT - padB);
+
+    let lx = padL;
+    let ly = 11;
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    datasets.forEach(ds => {
+      const lblText = ds.label || "";
+      const itemW = ctx.measureText(lblText).width + 32;
+      if (lx + itemW > w - 16 && lx > padL) {
+        lx = padL;
+        ly += 16;
+      }
+      const col = ds.borderColor || "#00f0ff";
+      ctx.fillStyle = col;
+      ctx.fillRect(lx, ly - 1.5, 12, 3);
+      ctx.fillStyle = "#c8daf5";
+      ctx.fillText(lblText, lx + 16, ly);
+      lx += itemW;
+    });
+
+    for (let g = 0; g <= 4; g++) {
+      const ratio = g / 4;
+      const gy = padT + plotH * (1 - ratio);
+      ctx.strokeStyle = "rgba(0, 240, 255, 0.12)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, gy);
+      ctx.lineTo(padL + plotW, gy);
+      ctx.stroke();
+
+      ctx.fillStyle = "#8ca3c7";
+      ctx.textAlign = "right";
+      ctx.fillText(__axisFmt(maxVal * ratio), padL - 8, gy);
+    }
+
+    const n = Math.max(1, labels.length);
+    const xAt = idx => n === 1 ? padL + plotW / 2 : padL + (plotW * idx) / (n - 1);
+    const yAt = val => padT + plotH * (1 - Math.max(0, val) / maxVal);
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#8ca3c7";
+    const maxLabels = Math.max(3, Math.floor(plotW / 76));
+    const step = Math.max(1, Math.ceil(n / maxLabels));
+    const lastIdx = n - 1, gap = n > 1 ? plotW / (n - 1) : plotW;
+    labels.forEach((lbl, idx) => {
+      // always draw the last label; skip a step label that would sit too close to it
+      const show = idx === lastIdx || (idx % step === 0 && (lastIdx - idx) * gap >= 64);
+      if (!show) return;
+      const lines = Array.isArray(lbl) ? lbl : String(lbl).split("\n");   // a label may be an array = several lines
+      lines.forEach((t, k) => ctx.fillText(String(t), xAt(idx), h - 10 - (lines.length - 1 - k) * 12));
+    });
+
+    datasets.forEach(ds => {
+      const data = ds.data || [];
+      const pts = [];
+      data.forEach((v, idx) => {
+        if (typeof v === "number" && Number.isFinite(v)) {
+          pts.push({ x: xAt(idx), y: yAt(v), v });
+        }
+      });
+      if (!pts.length) return;
+
+      ctx.save();
+      ctx.strokeStyle = ds.borderColor || "#00f0ff";
+      ctx.lineWidth = 2;
+      if (Array.isArray(ds.borderDash) && ds.borderDash.length) {
+        ctx.setLineDash(ds.borderDash);
+      }
+      ctx.beginPath();
+      pts.forEach((p, i) => {
+        if (i === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      });
+      ctx.stroke();
+      ctx.restore();
+
+      pts.forEach(p => {
+        ctx.fillStyle = ds.borderColor || "#00f0ff";
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, ds.pointRadius || 4, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    });
+  }
+}
+window.Chart = OfflineChart;
+</script>
+<style>
+:root {
+  --bg: #050814;
+  --bg-grid: rgba(0, 240, 255, 0.04);
+  --panel: rgba(13, 21, 42, 0.78);
+  --panel-border: rgba(0, 240, 255, 0.24);
+  --text: #e6f1ff;
+  --muted: #8ca3c7;
+  --cyan: #00f0ff;
+  --magenta: #ff2a85;
+  --violet: #8b5cf6;
+  --emerald: #00f59b;
+  --amber: #ffb800;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  color: var(--text);
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(circle at 15% 10%, rgba(0, 240, 255, 0.12), transparent 35%),
+    radial-gradient(circle at 85% 20%, rgba(255, 42, 133, 0.12), transparent 38%),
+    linear-gradient(var(--bg-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+  font-family: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  line-height: 1.55;
+  min-height: 100vh;
+}
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  letter-spacing: 0.04em;
+}
+.wrap {
+  max-width: 1380px;
+  margin: 0 auto;
+  padding: 20px;
+}
+.hud-header {
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  box-shadow: 0 0 28px rgba(0, 240, 255, 0.08), inset 0 0 20px rgba(0, 240, 255, 0.04);
+  backdrop-filter: blur(12px);
+  border-radius: 14px;
+  padding: 18px 24px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.hud-title {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 800;
+  background: linear-gradient(90deg, #ffffff, var(--cyan), var(--magenta));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.hud-sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 245, 155, 0.45);
+  background: rgba(0, 245, 155, 0.1);
+  color: var(--emerald);
+  font-size: 12px;
+  font-weight: 700;
+}
+.pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--emerald);
+  box-shadow: 0 0 10px var(--emerald);
+  animation: blink 1.8s infinite;
+}
+@keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+.drop-zone {
+  background: rgba(10, 17, 36, 0.85);
+  border: 1px dashed rgba(0, 240, 255, 0.5);
+  border-radius: 12px;
+  padding: 18px 22px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  transition: all 0.2s ease;
+}
+.drop-zone.dragover {
+  border-color: var(--magenta);
+  box-shadow: 0 0 24px rgba(255, 42, 133, 0.25);
+}
+.btn {
+  background: linear-gradient(135deg, rgba(0, 240, 255, 0.18), rgba(139, 92, 246, 0.24));
+  color: #fff;
+  border: 1px solid var(--cyan);
+  padding: 9px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.btn:hover {
+  background: rgba(0, 240, 255, 0.28);
+  box-shadow: 0 0 18px rgba(0, 240, 255, 0.35);
+}
+.btn-dl {
+  background: rgba(0, 245, 155, 0.12);
+  color: var(--emerald);
+  border: 1px solid rgba(0, 245, 155, 0.45);
+  padding: 6px 12px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.btn-dl:hover {
+  background: rgba(0, 245, 155, 0.24);
+  box-shadow: 0 0 12px rgba(0, 245, 155, 0.25);
+}
+select.dl-unit {
+  background: rgba(7, 12, 27, 0.9);
+  color: var(--text);
+  border: 1px solid rgba(0, 240, 255, 0.35);
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.kpi-card {
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  padding: 14px 18px;
+  position: relative;
+  overflow: hidden;
+}
+.kpi-card::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0; height: 2px;
+  background: linear-gradient(90deg, var(--cyan), var(--magenta));
+}
+.kpi-label { font-size: 11.5px; color: var(--muted); text-transform: uppercase; }
+.kpi-val { font-size: 22px; font-weight: 800; color: #fff; margin-top: 4px; text-shadow: 0 0 12px rgba(0, 240, 255, 0.28); }
+
+.nav-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.tab-btn {
+  background: rgba(13, 21, 42, 0.75);
+  color: var(--muted);
+  border: 1px solid rgba(140, 163, 199, 0.25);
+  padding: 10px 15px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.tab-btn:hover { color: #fff; border-color: var(--cyan); }
+.tab-btn.active {
+  color: #050814;
+  background: linear-gradient(90deg, var(--cyan), #67e8f9);
+  border-color: var(--cyan);
+  box-shadow: 0 0 18px rgba(0, 240, 255, 0.4);
+}
+
+.stage {
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  backdrop-filter: blur(12px);
+  border-radius: 14px;
+  padding: 22px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+}
+.empty-state {
+  text-align: center;
+  padding: 46px 20px;
+  color: var(--muted);
+}
+.empty-state h3 {
+  margin: 0 0 8px;
+  color: var(--cyan);
+  font-size: 17px;
+}
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid rgba(0, 240, 255, 0.16);
+  padding-bottom: 12px;
+  margin-bottom: 16px;
+}
+.section-head h2 {
+  margin: 0;
+  font-size: 18px;
+  color: var(--cyan);
+}
+.dl-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.ai-banner {
+  background: linear-gradient(90deg, rgba(0, 240, 255, 0.1), rgba(139, 92, 246, 0.12));
+  border-left: 3px solid var(--cyan);
+  padding: 12px 15px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  margin-bottom: 18px;
+}
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(430px, 1fr));
+  gap: 18px;
+}
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 16px;
+}
+.stage, .grid-2, .grid-3 {
+  min-width: 0;
+}
+.card-box {
+  min-width: 0;
+  background: rgba(7, 12, 27, 0.72);
+  border: 1px solid rgba(0, 240, 255, 0.18);
+  border-radius: 12px;
+  padding: 16px;
+}
+.card-box canvas {
+  width: 100% !important;
+  max-width: 100%;
+  display: block;
+}
+.card-box h3 {
+  margin: 0 0 12px;
+  font-size: 14.5px;
+  color: #fff;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.scenario-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.sc-card {
+  background: rgba(7, 12, 27, 0.8);
+  border-radius: 12px;
+  padding: 16px;
+  border: 1px solid rgba(0, 240, 255, 0.25);
+}
+.sc-card.opt { border-color: rgba(0, 245, 155, 0.45); }
+.sc-card.mid { border-color: rgba(0, 240, 255, 0.45); }
+.sc-card.pes { border-color: rgba(255, 42, 133, 0.45); }
+.sc-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 999px;
+  margin-bottom: 10px;
+}
+.sc-card.opt .sc-badge { background: rgba(0, 245, 155, 0.15); color: var(--emerald); }
+.sc-card.mid .sc-badge { background: rgba(0, 240, 255, 0.15); color: var(--cyan); }
+.sc-card.pes .sc-badge { background: rgba(255, 42, 133, 0.15); color: var(--magenta); }
+.sc-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.sc-row .lbl { font-size: 12px; color: var(--muted); }
+.sc-row .val { font-size: 20px; font-weight: 800; color: #fff; }
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.8px;
+}
+th, td {
+  padding: 8px 9px;
+  border-bottom: 1px solid rgba(140, 163, 199, 0.14);
+  text-align: left;
+}
+th {
+  color: var(--cyan);
+  font-size: 11px;
+  text-transform: uppercase;
+  background: rgba(0, 240, 255, 0.05);
+}
+tr:hover td { background: rgba(0, 240, 255, 0.04); }
+.rank-badge {
+  display: inline-block;
+  min-width: 24px;
+  text-align: center;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-weight: 800;
+  font-size: 11px;
+  background: rgba(0, 240, 255, 0.16);
+  color: var(--cyan);
+}
+.rank-1 { background: rgba(255, 184, 0, 0.25); color: var(--amber); border: 1px solid rgba(255, 184, 0, 0.5); }
+.meter {
+  width: 100%;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 4px;
+}
+.meter > span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--cyan), var(--magenta));
+}
+.pill-hot {
+  background: rgba(0, 245, 155, 0.15);
+  color: var(--emerald);
+  border: 1px solid rgba(0, 245, 155, 0.45);
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.pill-dormant {
+  background: rgba(255, 42, 133, 0.15);
+  color: var(--magenta);
+  border: 1px solid rgba(255, 42, 133, 0.45);
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.seg-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.seg-card {
+  background: rgba(7, 12, 27, 0.78);
+  border: 1px solid rgba(139, 92, 246, 0.35);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+.seg-card h4 { margin: 0 0 6px; color: #fff; font-size: 14.5px; }
+.seg-card .size { font-size: 19px; font-weight: 800; color: var(--cyan); }
+.seg-card p { margin: 6px 0 0; font-size: 12.5px; color: var(--muted); }
+@media (max-width: 540px) {
+  .grid-2, .grid-3 { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hud-header">
+    <div>
+      <h1 class="hud-title mono">NEXUS SALES INTELLIGENCE // v2.4</h1>
+      <p class="hud-sub">Customer key column is selectable / rows without an item ID are ignored (likely shipping) / amounts are plain numbers, no currency symbol needed</p>
+    </div>
+    <div class="status-pill mono" id="statusPill"><span class="pulse"></span>STANDBY // AWAITING CSV</div>
+  </header>
+
+  <div class="drop-zone" id="dropZone">
+    <div>
+      <strong style="color:var(--cyan)">Drag &amp; drop a CSV file or select one</strong> (Auto-detects UTF-8 / Shift-JIS)<br>Required: order ID, order date, item ID (rows with an empty item ID are ignored), quantity, and an amount (unit price or line subtotal). Customer ID / e-mail / name is optional. Column names in Japanese or English are detected automatically; currency symbols are not needed.
+      <div style="font-size:12px;color:var(--muted)" id="fileInfo">Required columns: Order ID, Customer ID (optional), Order Date, Product ID (blank skipped), Quantity, Unit Price</div>
+    </div>
+    <div>
+      <input type="file" id="csvFile" accept=".csv,text/csv" style="display:none">
+      <button class="btn" id="pickBtn">Select CSV File</button>
+    </div>
+  </div>
+
+  <div id="custPick" class="mono" style="display:none;margin:-4px 0 14px;font-size:13px;color:var(--muted)">
+    <label>Customer key column: <select id="custColA" class="dl-unit mono"></select></label>
+    <label style="margin-left:12px">+ Combine with (e.g. last + first name): <select id="custColB" class="dl-unit mono"></select></label>
+    <span id="custHint" style="margin-left:12px"></span>
+  </div>
+
+  <div class="kpi-grid" id="kpiGrid"></div>
+
+  <nav class="nav-tabs" id="navTabs">
+    <button class="tab-btn active" data-tab="corr">1. Product Rankings &amp; Share</button>
+    <button class="tab-btn" data-tab="reg">2. Regression (3-Scenario Forecast)</button>
+    <button class="tab-btn" data-tab="cluster">3. Customer Rankings &amp; Segments</button>
+    <button class="tab-btn" data-tab="assoc">4. Association (2- &amp; 3-Item Bundles)</button>
+    <button class="tab-btn" data-tab="svm">5. Likely Buyers &amp; Dormant Risk</button>
+  </nav>
+
+  <main class="stage" id="stage"></main>
+</div>
+
+<script>
+const RANK_DISPLAY_LIMIT = 100;
+
+let rows = [];
+let skippedRowCount = 0;
+// ---- generic helpers (currency-agnostic numbers, safe HTML) ----
+const __rd = v => { const n = Number(v); return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0; };
+const __fmt = v => __rd(v).toLocaleString(undefined, { maximumFractionDigits: 2 });
+const __esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let parseReport = {};
+let custPick = { a: "auto", b: "" }, lastText = "", lastName = "";
+
+let activeTab = "corr";
+let charts = [];
+let cachedAnalytics = null;
+let cachedSvmLists = { likely: [], dormant: [] };
+let clusterDlLimit = "all";
+let svmDlLimit = "50";
+
+function clearCharts() {
+  charts.forEach(c => c.destroy());
+  charts = [];
+}
+function addChart(el, cfg) {
+  const c = new Chart(el, cfg);
+  charts.push(c);
+  return c;
+}
+
+function escapeCSVField(val) {
+  const s = String(val ?? "");
+  if (/[",\n\r]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+function downloadCSV(filename, headers, records) {
+  const lines = [
+    headers.map(escapeCSVField).join(","),
+    ...records.map(r => r.map(escapeCSVField).join(","))
+  ];
+  const bom = "\uFEFF";
+  const blob = new Blob([bom + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function applyLimit(list, limitMode) {
+  if (limitMode === "all") return list;
+  const n = Number(limitMode);
+  return Number.isFinite(n) && n > 0 ? list.slice(0, n) : list;
+}
+
+function parseCSVLine(line) {
+  const result = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === "," && !inQuotes) {
+      result.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  result.push(cur.trim());
+  return result;
+}
+
+function normalizeHeaderName(raw) {
+  return String(raw ?? "")
+    .replace(/^\uFEFF/, "")
+    .replace(/[\s\u3000]+/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function pickField(obj, cols, keys, fallbackIdx) {
+  for (const k of keys) {
+    if (obj[k] !== undefined && obj[k] !== "") return obj[k];
+  }
+  return cols[fallbackIdx] ?? "";
+}
+
+function hasSevereControlChar(str) {
+  const s = String(str ?? "");
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code < 32 && code !== 9) return true;
+  }
+  return false;
+}
+
+function isMissingItemId(val) {
+  const s = String(val ?? "").trim();
+  if (!s) return true;
+  const upper = s.toUpperCase();
+  return upper === "UNKNOWN" || upper === "NAN" || upper === "NULL" || upper === "NONE" || upper === "N/A";
+}
+
+function parseNum(raw) {
+  let s = String(raw ?? "").normalize("NFKC").trim();
+  if (!s) return NaN;
+  s = s.replace(/[¥￥$€£₩₹元円]|JPY|USD|EUR|GBP|CNY|RMB|KRW|TWD|HKD|AUD|CAD|pcs?|個|点|本|枚/gi, "");
+  s = s.replace(/[\s'\u00a0\u2009]/g, "");
+  let neg = false;
+  if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); }
+  if (/[-−‐]$/.test(s)) { neg = true; s = s.slice(0, -1); }
+  if (/^[-−‐]/.test(s)) { neg = true; s = s.slice(1); }
+  const hasC = s.includes(","), hasD = s.includes(".");
+  if (hasC && hasD) {
+    const dec = s.lastIndexOf(",") > s.lastIndexOf(".") ? "," : ".";
+    const thou = dec === "," ? "." : ",";
+    s = s.split(thou).join("").replace(dec, ".");
+  } else if (hasC) {
+    if (/^\d{1,3}(,\d{3})+$/.test(s)) s = s.replace(/,/g, "");
+    else if (/^\d+,\d{1,2}$/.test(s)) s = s.replace(",", ".");
+    else s = s.replace(/,/g, "");
+  } else if (hasD && /^\d{1,3}(\.\d{3}){2,}$/.test(s)) {
+    s = s.replace(/\./g, "");
+  }
+  if (!/^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(s)) return NaN;
+  const v = Number(s);
+  return Number.isFinite(v) ? (neg ? -v : v) : NaN;
+}
+function parseIntegerQty(raw) { return parseNum(raw); }
+function parseIntegerMoney(raw) { return parseNum(raw); }
+
+const __MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
+  january: 1, february: 2, march: 3, april: 4, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12 };
+function __ymd(y, m, d) {
+  if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? { y, m, d } : null;
+}
+// Reads the calendar date exactly as written (time and time zone are ignored), so no day is shifted.
+function parseDateParts(raw, order) {
+  const s = String(raw ?? "").normalize("NFKC").trim();
+  if (!s) return null;
+  let m;
+  if (/^\d{5}(\.\d+)?$/.test(s) && +s > 20000 && +s < 80000) {
+    const t = new Date(Date.UTC(1899, 11, 30) + Math.floor(+s) * 864e5);
+    return __ymd(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
+  }
+  if (/^\d{10}(\d{3})?$/.test(s)) {
+    const t = new Date(s.length === 10 ? +s * 1000 : +s);
+    return __ymd(t.getFullYear(), t.getMonth() + 1, t.getDate());
+  }
+  if ((m = s.match(/^(\d{4})(\d{2})(\d{2})(?!\d)/))) return __ymd(+m[1], +m[2], +m[3]);
+  if ((m = s.match(/(令和|平成|昭和)\s*(\d{1,2}|元)\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/)))
+    return __ymd({ 令和: 2018, 平成: 1988, 昭和: 1925 }[m[1]] + (m[2] === "元" ? 1 : +m[2]), +m[3], +m[4]);
+  if ((m = s.match(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})/))) return __ymd(+m[1], +m[2], +m[3]);
+  if ((m = s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/))) return __ymd(+m[1], +m[2], +m[3]);
+  if ((m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})/))) {
+    let y = +m[3]; if (y < 100) y += 2000;
+    return order === "dmy" ? __ymd(y, +m[2], +m[1]) : __ymd(y, +m[1], +m[2]);
+  }
+  if ((m = s.match(/(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})/)) && __MONTHS[m[2].toLowerCase()])
+    return __ymd(+m[3], __MONTHS[m[2].toLowerCase()], +m[1]);
+  if ((m = s.match(/([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})/)) && __MONTHS[m[1].toLowerCase()])
+    return __ymd(+m[3], __MONTHS[m[1].toLowerCase()], +m[2]);
+  return null;
+}
+function parseLooseDate(rawDate, order) {
+  const p = parseDateParts(rawDate, order);
+  if (!p) return { dateObj: null, dateStr: "" };
+  const dateStr = `${p.y}-${String(p.m).padStart(2, "0")}-${String(p.d).padStart(2, "0")}`;
+  return { dateObj: new Date(Date.UTC(p.y, p.m - 1, p.d)), dateStr };
+}
+function __detectDateOrder(raws) {
+  let dmy = 0, mdy = 0, any = 0;
+  for (const r of raws) {
+    const m = String(r ?? "").normalize("NFKC").trim().match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})/);
+    if (!m) continue;
+    any++;
+    if (+m[1] > 12) dmy++; else if (+m[2] > 12) mdy++;
+  }
+  parseReport.dateOrderAmbiguous = any > 0 && dmy === 0 && mdy === 0;
+  return dmy > mdy ? "dmy" : "mdy";
+}
+function __parseDelimited(text) {
+  text = String(text || "").replace(/^\uFEFF/, "");
+  let first = "", q = false;
+  for (const c of text) { if (c === '"') q = !q; if (!q && (c === "\n" || c === "\r")) break; first += c; }
+  const count = d => { let n = 0, inq = false; for (const c of first) { if (c === '"') inq = !inq; else if (!inq && c === d) n++; } return n; };
+  const delim = [",", "\t", ";", "|"].reduce((a, b) => count(b) > count(a) ? b : a, ",");
+  parseReport.delimiter = delim;
+  const rows = []; let row = [], cur = "", inq = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inq) {
+      if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else inq = false; } else cur += c;
+    } else if (c === '"' && cur === "") inq = true;
+    else if (c === delim) { row.push(cur); cur = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(cur); cur = ""; rows.push(row); row = []; }
+    else cur += c;
+  }
+  if (cur !== "" || row.length) { row.push(cur); rows.push(row); }
+  return rows.filter(r => r.some(v => String(v).trim() !== ""));
+}
+const __normKey = s => String(s ?? "").normalize("NFKC").replace(/[\s_\-・()（）\[\]【】"']/g, "").toLowerCase();
+const __ALIAS = {
+  order: ["注文id", "注文番号", "受注id", "受注番号", "伝票番号", "オーダーid", "orderid", "orderno", "ordernumber", "order", "transactionid"],
+  cust: [["顧客id", "会員id", "お客様id", "顧客番号", "会員番号", "customerid", "customerno", "memberid", "userid", "clientid"],
+         ["メールアドレス", "メール", "email", "mail", "emailaddress"],
+         ["配送先お名前姓", "配送先お名前", "注文者名", "お名前", "氏名", "購入者", "顧客名", "会員名", "customername", "customer", "buyer", "name"]],
+  date: ["注文日時", "受注日時", "注文日", "受注日", "購入日", "日付", "日時", "orderdate", "ordereddate", "createdat", "created", "purchasedate", "datetime", "date", "timestamp", "time"],
+  item: [["商品id", "商品コード", "商品番号", "品番", "sku", "itemid", "productid", "itemcode", "productcode"], ["商品名", "品名", "productname", "itemname", "product", "item", "title"]],
+  qty: ["数量", "個数", "購入数", "数", "qty", "quantity", "units", "pcs", "count"],
+  unit: ["単価", "販売価格", "商品単価", "価格", "unitprice", "priceeach", "priceperunit", "price"],
+  total: ["小計", "行合計", "明細金額", "金額", "売上", "合計", "linetotal", "subtotal", "lineamount", "amount", "sales", "revenue", "total"]
+};
+function __findCol(header, aliases) {
+  const tiers = Array.isArray(aliases[0]) ? aliases : [aliases];
+  for (const tier of tiers) for (const a of tier) { const i = header.indexOf(a); if (i >= 0) return i; }
+  return -1;
+}
+function parseCSV(text) {
+  skippedRowCount = 0;
+  parseReport = { delimiter: ",", basis: "unit", guestRows: 0, badDates: 0, dateOrderAmbiguous: false, lastMonthPartial: false };
+  const table = __parseDelimited(text);
+  if (table.length < 2) return [];
+  const header = table[0].map(__normKey);
+  const col = {};
+  for (const k of Object.keys(__ALIAS)) col[k] = __findCol(header, __ALIAS[k]);
+  const found = ["order", "date", "item", "qty", "unit", "total"].filter(k => col[k] >= 0).length;
+  if (found < 3) { const pos = { order: 0, cust: 1, date: 2, item: 3, qty: 4, unit: 5 }; for (const k in pos) if (col[k] < 0) col[k] = pos[k]; }
+  const cell = (r, k) => (col[k] >= 0 && col[k] < r.length ? String(r[col[k]] ?? "").trim() : "");
+  const body = table.slice(1);
+  const order = __detectDateOrder(body.map(r => cell(r, "date")));
+  // Amount basis: a line-total column is preferred, unless it does not match qty x unit (then it is probably an order total).
+  let basis = col.total >= 0 ? "total" : "unit";
+  if (col.total >= 0 && col.unit >= 0) {
+    let ok = 0, n = 0;
+    for (const r of body.slice(0, 300)) {
+      const q = parseNum(cell(r, "qty")), u = parseNum(cell(r, "unit")), t = parseNum(cell(r, "total"));
+      if ([q, u, t].some(Number.isNaN)) continue;
+      n++; if (Math.abs(q * u - t) <= Math.max(0.01, Math.abs(t) * 0.005)) ok++;
+    }
+    if (n > 0 && ok / n < 0.7) basis = "unit";
+  }
+  parseReport.basis = basis;
+  parseReport.headers = table[0].map(h => String(h ?? "").trim());
+  parseReport.autoCustIdx = col.cust;
+  const keyCols = custPick.a === "none" ? [] : custPick.a === "auto" ? (col.cust >= 0 ? [col.cust] : []) : [parseInt(custPick.a, 10)];
+  if (custPick.b !== "" && custPick.b !== "none") keyCols.push(parseInt(custPick.b, 10));
+  const custNorm = v => { const x = String(v ?? "").normalize("NFKC").replace(/\s+/g, " ").trim(); return x.includes("@") ? x.toLowerCase() : x; };
+  const out = [];
+  body.forEach((r, idx) => {
+    const rawItemId = cell(r, "item");
+    const qty = parseNum(cell(r, "qty"));
+    let price = parseNum(cell(r, "unit")), sales;
+    if (basis === "total") { sales = parseNum(cell(r, "total")); if (Number.isNaN(price) && !Number.isNaN(sales) && qty) price = sales / qty; }
+    else sales = qty * price;
+    if (isMissingItemId(rawItemId) || Number.isNaN(qty) || Number.isNaN(sales)) { skippedRowCount++; return; }
+    const orderId = cell(r, "order") || `ROW-${idx + 2}`;
+    const rawCust = keyCols.map(i => custNorm(r[i])).filter(Boolean).join(" ");
+    if (!rawCust) parseReport.guestRows++;
+    const custId = rawCust || `GUEST_${orderId}`;
+    const { dateObj, dateStr } = parseLooseDate(cell(r, "date"), order);
+    if (!dateObj) parseReport.badDates++;
+    out.push({ orderId, custId, itemId: rawItemId, qty: __rd(qty), price: __rd(Number.isNaN(price) ? 0 : price), sales: __rd(sales), dateObj, dateStr, ym: dateStr.length >= 7 ? dateStr.slice(0, 7) : "UNKNOWN" });
+  });
+  return out;
+}
+
+function __trainSeries(monthSales, months, data) {
+  // The first and last months of an export are often incomplete. They stay in the chart but are left out of the trend fit.
+  parseReport.firstMonthPartial = false; parseReport.lastMonthPartial = false;
+  const all = { ys: monthSales, xs: monthSales.map((_, i) => i) };
+  if (months.length < 4) return all;
+  let minMs = Infinity, maxMs = 0;
+  data.forEach(r => { if (r.dateObj) { const t = r.dateObj.getTime(); if (t < minMs) minMs = t; if (t > maxMs) maxMs = t; } });
+  const ymOf = d => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+  const dMin = new Date(minMs), dMax = new Date(maxMs);
+  const dim = new Date(Date.UTC(dMax.getUTCFullYear(), dMax.getUTCMonth() + 1, 0)).getUTCDate();
+  const dropFirst = ymOf(dMin) === months[0] && dMin.getUTCDate() > 7;
+  const dropLast = ymOf(dMax) === months[months.length - 1] && dMax.getUTCDate() < dim;
+  const xs = [], ys = [];
+  monthSales.forEach((v, i) => { if ((i === 0 && dropFirst) || (i === months.length - 1 && dropLast)) return; xs.push(i); ys.push(v); });
+  if (ys.length < 3) return all;
+  parseReport.firstMonthPartial = dropFirst; parseReport.lastMonthPartial = dropLast;
+  return { ys, xs };
+}
+
+function __note() {
+  const p = parseReport || {}, t = [];
+  t.push(p.basis === "total" ? "Amount: from the amount column (subtotal etc.)" : "Amount: quantity x unit price");
+  if (p.badDates) t.push(`Rows with an unreadable date: ${p.badDates}`);
+  if (p.dateOrderAmbiguous) t.push("Dates like 01/02/2024 were read as month/day/year");
+  if (p.guestRows) t.push(`Rows without customer info: ${p.guestRows} (each order is treated as a separate customer)`);
+  if (p.firstMonthPartial || p.lastMonthPartial) t.push("The first or last month may be incomplete, so it is left out of the forecast calculation (still shown in the chart)");
+  return " / " + t.join(" / ");
+}
+
+function pearson(x, y) {
+  const n = x.length;
+  if (n < 2) return 0;
+  const mx = x.reduce((a, b) => a + b, 0) / n;
+  const my = y.reduce((a, b) => a + b, 0) / n;
+  let num = 0, dx = 0, dy = 0;
+  for (let i = 0; i < n; i++) {
+    const a = x[i] - mx, b = y[i] - my;
+    num += a * b; dx += a * a; dy += b * b;
+  }
+  return dx && dy ? num / Math.sqrt(dx * dy) : 0;
+}
+
+function linearRegressionWithBand(ys, xs) {
+  const n = ys.length;
+  if (n === 0) return { slope: 0, intercept: 0, se: 0 };
+  if (n === 1) return { slope: 0, intercept: ys[0], se: ys[0] * 0.15 };
+  const X = xs || ys.map((_, i) => i);   // month positions (some months may be left out of the fit)
+  let sx = 0, sy = 0, sxy = 0, sxx = 0;
+  for (let i = 0; i < n; i++) {
+    sx += X[i]; sy += ys[i]; sxy += X[i] * ys[i]; sxx += X[i] * X[i];
+  }
+  const denom = n * sxx - sx * sx;
+  const slope = denom ? (n * sxy - sx * sy) / denom : 0;
+  const intercept = (sy - slope * sx) / n;
+  let rss = 0;
+  for (let i = 0; i < n; i++) {
+    const pred = intercept + slope * X[i];
+    rss += (ys[i] - pred) ** 2;
+  }
+  const df = Math.max(1, n - 2);
+  const rawSe = Math.sqrt(rss / df);
+  const meanY = sy / n;
+  const se = rawSe > 0 ? rawSe : meanY * 0.1;
+  return { slope, intercept, se };
+}
+
+function buildAnalytics(data) {
+  const totalSales = __rd(data.reduce((s, r) => s + r.sales, 0));
+  const totalQty = __rd(data.reduce((s, r) => s + r.qty, 0));
+
+  const itemMap = new Map();
+  data.forEach(r => {
+    if (!itemMap.has(r.itemId)) itemMap.set(r.itemId, { itemId: r.itemId, sales: 0, qty: 0, orders: new Set() });
+    const it = itemMap.get(r.itemId);
+    it.sales = __rd(it.sales + r.sales);
+    it.qty = __rd(it.qty + r.qty);
+    it.orders.add(r.orderId);
+  });
+  const items = Array.from(itemMap.values()).map(it => ({
+    ...it,
+    orderCount: it.orders.size,
+    salesShare: totalSales > 0 ? (it.sales / totalSales) * 100 : 0,
+    qtyShare: totalQty > 0 ? (it.qty / totalQty) * 100 : 0
+  }));
+  const itemSalesRank = [...items].sort((a, b) => b.sales - a.sales);
+  const itemQtyRank = [...items].sort((a, b) => b.qty - a.qty);
+
+  let maxTime = 0;
+  data.forEach(r => {
+    const t = r.dateObj ? r.dateObj.getTime() : 0;
+    if (t > maxTime) maxTime = t;
+  });
+  const custMap = new Map();
+  data.forEach(r => {
+    const t = r.dateObj ? r.dateObj.getTime() : 0;
+    if (!custMap.has(r.custId)) {
+      custMap.set(r.custId, {
+        custId: r.custId, sales: 0, qty: 0, orderMap: new Map(),
+        lastTime: t, lastDate: r.dateStr
+      });
+    }
+    const c = custMap.get(r.custId);
+    c.sales = __rd(c.sales + r.sales);
+    c.qty = __rd(c.qty + r.qty);
+    if (!c.orderMap.has(r.orderId)) c.orderMap.set(r.orderId, { time: t, date: r.dateStr, amount: 0 });
+    c.orderMap.get(r.orderId).amount = __rd(c.orderMap.get(r.orderId).amount + r.sales);
+    if (t >= c.lastTime) {
+      c.lastTime = t;
+      c.lastDate = r.dateStr;
+    }
+  });
+
+  const customers = Array.from(custMap.values()).map(c => {
+    const ordersArr = Array.from(c.orderMap.values()).sort((a, b) => a.time - b.time);
+    const freq = ordersArr.length;
+    const lastOrd = ordersArr[ordersArr.length - 1];
+    const recencyDays = Math.max(0, Math.round((maxTime - c.lastTime) / 86400000));
+    let avgInterval = null;
+    if (freq >= 2) {
+      const spanDays = Math.max(1, Math.round((ordersArr[freq - 1].time - ordersArr[0].time) / 86400000));
+      avgInterval = Math.round(spanDays / (freq - 1));
+    }
+    const isCoreRepeat = freq >= 3 && recencyDays <= 45;
+    const isHighTicket = !isCoreRepeat && c.sales >= 20000;
+    const groupName = isCoreRepeat
+      ? "G1 // Core Repeat Customers"
+      : (isHighTicket ? "G2 // High-Value Customers" : "G3 // Light & One-Time Trial");
+    return {
+      custId: c.custId,
+      sales: __rd(c.sales),
+      qty: __rd(c.qty),
+      freq,
+      recencyDays,
+      lastDate: lastOrd ? lastOrd.date : c.lastDate,
+      lastAmount: __rd(lastOrd ? lastOrd.amount : 0),
+      avgInterval,
+      groupName
+    };
+  });
+
+  const custSalesRank = [...customers].sort((a, b) => b.sales - a.sales);
+  const custQtyRank = [...customers].sort((a, b) => b.qty - a.qty);
+  const custFreqRank = [...customers].sort((a, b) => b.freq - a.freq || b.sales - a.sales);
+
+  const monthMap = new Map();
+  data.forEach(r => {
+    if (r.ym === "UNKNOWN") return;
+    monthMap.set(r.ym, __rd((monthMap.get(r.ym) || 0) + r.sales));
+  });
+  const months = Array.from(monthMap.keys()).sort();
+  const monthSales = months.map(m => __rd(monthMap.get(m)));
+  const __tr = __trainSeries(monthSales, months, data);
+  const reg = linearRegressionWithBand(__tr.ys, __tr.xs);
+  const nM = monthSales.length;
+
+  const nextIdx = nM;
+  const nextMonthMid = Math.max(0, __rd(reg.intercept + reg.slope * nextIdx));
+  const nextMonthOpt = Math.max(0, __rd(reg.intercept + reg.slope * nextIdx + reg.se));
+  const nextMonthPes = Math.max(0, __rd(reg.intercept + reg.slope * nextIdx - reg.se));
+
+  let nextYearMid = 0, nextYearOpt = 0, nextYearPes = 0;
+  for (let k = 0; k < 12; k++) {
+    const base = reg.intercept + reg.slope * (nM + k);
+    const spread = reg.se * Math.sqrt(1 + k * 0.12);
+    nextYearMid += Math.max(0, base);
+    nextYearOpt += Math.max(0, base + spread);
+    nextYearPes += Math.max(0, base - spread);
+  }
+  nextYearMid = __rd(nextYearMid);
+  nextYearOpt = __rd(nextYearOpt);
+  nextYearPes = __rd(nextYearPes);
+
+  return {
+    totalSales, totalQty, items, itemSalesRank, itemQtyRank,
+    customers, custSalesRank, custQtyRank, custFreqRank,
+    months, monthSales, reg,
+    nextMonthMid, nextMonthOpt, nextMonthPes,
+    nextYearMid, nextYearOpt, nextYearPes
+  };
+}
+
+function renderKPIs(an) {
+  if (!rows.length || !an) {
+    document.getElementById("kpiGrid").innerHTML = `
+      <div class="kpi-card"><div class="kpi-label mono">TOTAL REVENUE</div><div class="kpi-val mono">--</div></div>
+      <div class="kpi-card"><div class="kpi-label mono">TOTAL UNITS SOLD</div><div class="kpi-val mono">--</div></div>
+      <div class="kpi-card"><div class="kpi-label mono">ORDERS / CUSTOMERS</div><div class="kpi-val mono">-- / --</div></div>
+      <div class="kpi-card"><div class="kpi-label mono">NEXT MONTH (MID)</div><div class="kpi-val mono" style="color:var(--cyan)">--</div></div>
+    `;
+    return;
+  }
+  const orderCount = new Set(rows.map(r => r.orderId)).size;
+  document.getElementById("kpiGrid").innerHTML = `
+    <div class="kpi-card"><div class="kpi-label mono">TOTAL REVENUE</div><div class="kpi-val mono">${__fmt(an.totalSales)}</div></div>
+    <div class="kpi-card"><div class="kpi-label mono">TOTAL UNITS SOLD</div><div class="kpi-val mono">${an.totalQty.toLocaleString()} units</div></div>
+    <div class="kpi-card"><div class="kpi-label mono">ORDERS / CUSTOMERS</div><div class="kpi-val mono">${orderCount} / ${an.customers.length}</div></div>
+    <div class="kpi-card"><div class="kpi-label mono">NEXT MONTH (MID)</div><div class="kpi-val mono" style="color:var(--cyan)">${__fmt(an.nextMonthMid)}</div></div>
+  `;
+}
+
+function renderStage() {
+  clearCharts();
+  const stage = document.getElementById("stage");
+  if (!rows.length || !cachedAnalytics) {
+    stage.innerHTML = `
+      <div class="empty-state">
+        <h3 class="mono">NO DATASET LOADED // AWAITING CSV</h3>
+        <p>Drop a CSV file (<code>Order ID, Customer ID, Order Date, Product ID, Quantity, Unit Price</code>) onto the drop zone above or click "Select CSV File".</p>
+      </div>
+    `;
+    return;
+  }
+  const an = cachedAnalytics;
+
+  if (activeTab === "corr") {
+    const rPriceSales = pearson(rows.map(r => r.price), rows.map(r => r.sales)).toFixed(3);
+    const rQtySales = pearson(rows.map(r => r.qty), rows.map(r => r.sales)).toFixed(3);
+    const rPriceQty = pearson(rows.map(r => r.price), rows.map(r => r.qty)).toFixed(3);
+
+    stage.innerHTML = `
+      <div class="section-head">
+        <h2 class="mono">01 // Product Rankings &amp; Revenue/Unit Share (Up to ${RANK_DISPLAY_LIMIT} rows)</h2>
+        <span class="mono" style="font-size:12px;color:var(--muted)">r(Price,Revenue)=${rPriceSales} | r(Qty,Revenue)=${rQtySales} | r(Price,Qty)=${rPriceQty}</span>
+      </div>
+      <div class="ai-banner">
+        <strong>Correlation &amp; Share Insights:</strong> The correlation between unit price and revenue is <strong>${rPriceSales}</strong>, and between unit price and quantity is <strong>${rPriceQty}</strong>. Compare top revenue share items (core profit drivers) against top unit share items (high-turnover / entry items).
+      </div>
+      <div class="grid-2">
+        <div class="card-box">
+          <h3><span>Revenue Ranking by Product (Share)</span><span class="mono" style="font-size:11px;color:var(--cyan)">TOP ${Math.min(RANK_DISPLAY_LIMIT, an.itemSalesRank.length)}</span></h3>
+          <canvas id="chartItemSales" height="170"></canvas>
+          <table style="margin-top:12px">
+            <thead><tr><th>Rank</th><th>Product ID</th><th>Total Revenue</th><th>Share</th></tr></thead>
+            <tbody>
+              ${an.itemSalesRank.slice(0, RANK_DISPLAY_LIMIT).map((it, i) => `
+                <tr>
+                  <td><span class="rank-badge ${i === 0 ? "rank-1" : ""}">${i + 1}</span></td>
+                  <td class="mono">${__esc(it.itemId)}</td>
+                  <td class="mono">${__fmt(__rd(it.sales))}</td>
+                  <td style="min-width:120px">
+                    <div class="mono"><strong>${it.salesShare.toFixed(1)}%</strong></div>
+                    <div class="meter"><span style="width:${Math.min(100, it.salesShare)}%"></span></div>
+                  </td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+        <div class="card-box">
+          <h3><span>Units Sold Ranking by Product (Share)</span><span class="mono" style="font-size:11px;color:var(--magenta)">TOP ${Math.min(RANK_DISPLAY_LIMIT, an.itemQtyRank.length)}</span></h3>
+          <canvas id="chartItemQty" height="170"></canvas>
+          <table style="margin-top:12px">
+            <thead><tr><th>Rank</th><th>Product ID</th><th>Units Sold</th><th>Share</th></tr></thead>
+            <tbody>
+              ${an.itemQtyRank.slice(0, RANK_DISPLAY_LIMIT).map((it, i) => `
+                <tr>
+                  <td><span class="rank-badge ${i === 0 ? "rank-1" : ""}">${i + 1}</span></td>
+                  <td class="mono">${__esc(it.itemId)}</td>
+                  <td class="mono">${it.qty.toLocaleString()} units</td>
+                  <td style="min-width:120px">
+                    <div class="mono"><strong>${it.qtyShare.toFixed(1)}%</strong></div>
+                    <div class="meter"><span style="width:${Math.min(100, it.qtyShare)}%"></span></div>
+                  </td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+    addChart(document.getElementById("chartItemSales"), {
+      type: "bar",
+      data: {
+        labels: an.itemSalesRank.slice(0, 10).map(x => `${__esc(x.itemId)} (${x.salesShare.toFixed(1)}%)`),
+        datasets: [{ label: "Revenue", data: an.itemSalesRank.slice(0, 10).map(x => __rd(x.sales)), backgroundColor: "rgba(0, 240, 255, 0.55)", borderColor: "#00f0ff", borderWidth: 1 }]
+      },
+      options: { indexAxis: "y", plugins: { legend: { display: false } } }
+    });
+    addChart(document.getElementById("chartItemQty"), {
+      type: "bar",
+      data: {
+        labels: an.itemQtyRank.slice(0, 10).map(x => `${__esc(x.itemId)} (${x.qtyShare.toFixed(1)}%)`),
+        datasets: [{ label: "Units Sold", data: an.itemQtyRank.slice(0, 10).map(x => x.qty), backgroundColor: "rgba(255, 42, 133, 0.55)", borderColor: "#ff2a85", borderWidth: 1 }]
+      },
+      options: { indexAxis: "y", plugins: { legend: { display: false } } }
+    });
+  }
+
+  else if (activeTab === "reg") {
+    const labels = [...an.months, ["Next", "month"]];
+    const actualSeries = [...an.monthSales.map(v => __rd(v)), null];
+    const midSeries = an.months.map((_, i) => Math.max(0, __rd(an.reg.intercept + an.reg.slope * i)));
+    midSeries.push(an.nextMonthMid);
+    const optSeries = an.months.map((_, i) => i === an.months.length - 1 ? __rd(an.monthSales[i]) : null);
+    optSeries.push(an.nextMonthOpt);
+    const pesSeries = an.months.map((_, i) => i === an.months.length - 1 ? __rd(an.monthSales[i]) : null);
+    pesSeries.push(an.nextMonthPes);
+
+    const slopeSign = an.reg.slope >= 0 ? `+${__fmt(__rd(an.reg.slope))}/mo` : `-${__fmt(Math.abs(__rd(an.reg.slope)))}/mo`;
+
+    stage.innerHTML = `
+      <div class="section-head">
+        <h2 class="mono">02 // Regression Analysis: Next Month &amp; Next Year Revenue Forecast (3 Scenarios)</h2>
+        <span class="mono" style="font-size:12px;color:var(--cyan)">TREND SLOPE: ${slopeSign}</span>
+      </div>
+      <div class="ai-banner"><strong>Note:</strong> This forecast is a <strong>trend line fitted to monthly revenue</strong>. <strong>Seasonal variation (busy/slow seasons, sales events, year-end peaks, day-of-week patterns) is not taken into account.</strong> The fewer months of data, the less certain it is. The optimistic and pessimistic scenarios are rough ranges based on the scatter around the line.</div>
+      <div class="scenario-grid">
+        <div class="sc-card opt">
+          <span class="sc-badge mono">OPTIMISTIC (+1σ Upside)</span>
+          <div class="sc-row"><span class="lbl">Next Month Forecast</span><span class="val mono" style="color:var(--emerald)">${__fmt(an.nextMonthOpt)}</span></div>
+          <div class="sc-row"><span class="lbl">Next Year Forecast (12M)</span><span class="val mono" style="color:var(--emerald)">${__fmt(an.nextYearOpt)}</span></div>
+        </div>
+        <div class="sc-card mid">
+          <span class="sc-badge mono">BASELINE (Regression Trend)</span>
+          <div class="sc-row"><span class="lbl">Next Month Forecast</span><span class="val mono" style="color:var(--cyan)">${__fmt(an.nextMonthMid)}</span></div>
+          <div class="sc-row"><span class="lbl">Next Year Forecast (12M)</span><span class="val mono" style="color:var(--cyan)">${__fmt(an.nextYearMid)}</span></div>
+        </div>
+        <div class="sc-card pes">
+          <span class="sc-badge mono">PESSIMISTIC (-1σ Downside)</span>
+          <div class="sc-row"><span class="lbl">Next Month Forecast</span><span class="val mono" style="color:var(--magenta)">${__fmt(an.nextMonthPes)}</span></div>
+          <div class="sc-row"><span class="lbl">Next Year Forecast (12M)</span><span class="val mono" style="color:var(--magenta)">${__fmt(an.nextYearPes)}</span></div>
+        </div>
+      </div>
+      <div class="card-box">
+        <h3><span>Monthly Actual Revenue + 3-Scenario Forecast Range</span></h3>
+        <canvas id="chartReg" height="110"></canvas>
+      </div>
+    `;
+    addChart(document.getElementById("chartReg"), {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          { label: "Actual Monthly Revenue", data: actualSeries, borderColor: "#ffffff", backgroundColor: "rgba(255,255,255,0.12)", tension: 0.25, fill: false, pointRadius: 5 },
+          { label: "Optimistic (Next Mo)", data: optSeries, borderColor: "#00f59b", borderDash: [4, 4], tension: 0, pointRadius: 6 },
+          { label: "Baseline (Trend)", data: midSeries, borderColor: "#00f0ff", borderDash: [6, 4], tension: 0, pointRadius: 5 },
+          { label: "Pessimistic (Next Mo)", data: pesSeries, borderColor: "#ff2a85", borderDash: [4, 4], tension: 0, pointRadius: 6 }
+        ]
+      }
+    });
+  }
+
+  else if (activeTab === "cluster") {
+    const totalCust = an.customers.length || 1;
+    const totalRev = an.totalSales || 1;
+    const groups = [
+      {
+        key: "G1",
+        name: "G1 // Core Repeat Customers",
+        desc: "3+ orders with recent purchase activity. Best target for recurring consumables and new release alerts.",
+        members: an.customers.filter(c => c.groupName.startsWith("G1"))
+      },
+      {
+        key: "G2",
+        name: "G2 // High-Value Customers",
+        desc: "High-spend customers. Strong candidates for cross-selling.",
+        members: an.customers.filter(c => c.groupName.startsWith("G2"))
+      },
+      {
+        key: "G3",
+        name: "G3 // Light & One-Time Trial",
+        desc: "1–2 order customers. High-leverage volume segment for driving 2nd and 3rd repeat orders.",
+        members: an.customers.filter(c => c.groupName.startsWith("G3"))
+      }
+    ];
+
+    stage.innerHTML = `
+      <div class="section-head">
+        <h2 class="mono">03 // Customer Rankings (Up to ${RANK_DISPLAY_LIMIT} per table) &amp; Segment Analysis</h2>
+        <div class="dl-toolbar">
+          <select class="dl-unit mono" id="clusterLimitSel">
+            <option value="all" ${clusterDlLimit === "all" ? "selected" : ""}>Segment DL: All Members</option>
+            <option value="50" ${clusterDlLimit === "50" ? "selected" : ""}>Segment DL: Top 50</option>
+            <option value="100" ${clusterDlLimit === "100" ? "selected" : ""}>Segment DL: Top 100</option>
+          </select>
+        </div>
+      </div>
+      <div class="seg-cards">
+        ${groups.map(g => {
+          const gSales = __rd(g.members.reduce((s, m) => s + m.sales, 0));
+          const pctCust = ((g.members.length / totalCust) * 100).toFixed(1);
+          const pctSales = ((gSales / totalRev) * 100).toFixed(1);
+          return `
+            <div class="seg-card">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+                <h4>${g.name}</h4>
+                <button class="btn-dl mono" data-seg-dl="${g.key}">CSV DL</button>
+              </div>
+              <div class="size mono">${g.members.length} users <span style="font-size:12.5px;color:var(--muted)">(Share ${pctCust}% / Rev ${pctSales}%)</span></div>
+              <p>${g.desc}</p>
+              <div style="margin-top:8px;font-size:11.5px;color:var(--cyan)" class="mono">Sample IDs: ${g.members.slice(0, 6).map(m => m.custId).join(", ") || "None"}${g.members.length > 6 ? " ..." : ""}</div>
+            </div>`;
+        }).join("")}
+      </div>
+      <div class="grid-3">
+        <div class="card-box">
+          <h3><span>(Revenue) Customer Ranking</span><span class="mono" style="font-size:11px;color:var(--cyan)">TOP ${Math.min(RANK_DISPLAY_LIMIT, an.custSalesRank.length)}</span></h3>
+          <table>
+            <thead><tr><th>Rank</th><th>Customer ID</th><th>Total Spend</th><th>Orders</th></tr></thead>
+            <tbody>
+              ${an.custSalesRank.slice(0, RANK_DISPLAY_LIMIT).map((c, i) => `
+                <tr>
+                  <td><span class="rank-badge ${i === 0 ? "rank-1" : ""}">${i + 1}</span></td>
+                  <td class="mono">${__esc(c.custId)}</td>
+                  <td class="mono">${__fmt(__rd(c.sales))}</td>
+                  <td class="mono">${c.freq}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+        <div class="card-box">
+          <h3><span>(Units) Customer Ranking</span><span class="mono" style="font-size:11px;color:var(--magenta)">TOP ${Math.min(RANK_DISPLAY_LIMIT, an.custQtyRank.length)}</span></h3>
+          <table>
+            <thead><tr><th>Rank</th><th>Customer ID</th><th>Total Units</th><th>Total Spend</th></tr></thead>
+            <tbody>
+              ${an.custQtyRank.slice(0, RANK_DISPLAY_LIMIT).map((c, i) => `
+                <tr>
+                  <td><span class="rank-badge ${i === 0 ? "rank-1" : ""}">${i + 1}</span></td>
+                  <td class="mono">${__esc(c.custId)}</td>
+                  <td class="mono">${c.qty.toLocaleString()}</td>
+                  <td class="mono">${__fmt(__rd(c.sales))}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+        <div class="card-box">
+          <h3><span>(Frequency) Customer Ranking</span><span class="mono" style="font-size:11px;color:var(--emerald)">TOP ${Math.min(RANK_DISPLAY_LIMIT, an.custFreqRank.length)}</span></h3>
+          <table>
+            <thead><tr><th>Rank</th><th>Customer ID</th><th>Orders</th><th>Last Order</th></tr></thead>
+            <tbody>
+              ${an.custFreqRank.slice(0, RANK_DISPLAY_LIMIT).map((c, i) => `
+                <tr>
+                  <td><span class="rank-badge ${i === 0 ? "rank-1" : ""}">${i + 1}</span></td>
+                  <td class="mono">${__esc(c.custId)}</td>
+                  <td class="mono" style="color:var(--emerald)"><strong>${c.freq}</strong></td>
+                  <td class="mono">${c.lastDate}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("clusterLimitSel").addEventListener("change", e => {
+      clusterDlLimit = e.target.value;
+    });
+
+    const custHeaders = ["Customer ID", "Segment", "Total Spend", "Total Units", "Order Count", "Last Order Date", "Last Order Amount", "Days Since Last Order"];
+    const toCustRows = arr => arr.map(c => [c.custId, c.groupName, __rd(c.sales), c.qty, c.freq, c.lastDate, __rd(c.lastAmount), c.recencyDays]);
+
+    document.querySelectorAll("[data-seg-dl]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const gKey = btn.dataset.segDl;
+        const found = groups.find(g => g.key === gKey);
+        const sortedMembers = [...(found?.members || [])].sort((a, b) => b.sales - a.sales);
+        const target = applyLimit(sortedMembers, clusterDlLimit);
+        downloadCSV(`cluster_${gKey.toLowerCase()}_${clusterDlLimit}.csv`, custHeaders, toCustRows(target));
+      });
+    });
+  }
+
+  else if (activeTab === "assoc") {
+    const baskets = new Map();
+    rows.forEach(r => {
+      if (!r.orderId || !r.itemId) return;
+      if (!baskets.has(r.orderId)) baskets.set(r.orderId, new Set());
+      baskets.get(r.orderId).add(r.itemId);
+    });
+    const totalB = baskets.size || 1;
+    const itemCnt = new Map();
+    const pairCnt = new Map();
+    const tripleCnt = new Map();
+
+    baskets.forEach(set => {
+      const arr = Array.from(set).sort();
+      arr.forEach(a => itemCnt.set(a, (itemCnt.get(a) || 0) + 1));
+
+      for (let i = 0; i < arr.length; i++) {
+        for (let j = 0; j < arr.length; j++) {
+          if (i === j) continue;
+          const k = `${arr[i]}||${arr[j]}`;
+          pairCnt.set(k, (pairCnt.get(k) || 0) + 1);
+        }
+      }
+
+      if (arr.length >= 3) {
+        for (let i = 0; i < arr.length; i++) {
+          for (let j = i + 1; j < arr.length; j++) {
+            for (let k = j + 1; k < arr.length; k++) {
+              const tripleKey = `${arr[i]}||${arr[j]}||${arr[k]}`;
+              tripleCnt.set(tripleKey, (tripleCnt.get(tripleKey) || 0) + 1);
+            }
+          }
+        }
+      }
+    });
+
+    const pairRules = Array.from(pairCnt.entries()).map(([k, cnt]) => {
+      const [a, b] = k.split("||");
+      const prob = (cnt / (itemCnt.get(a) || 1)) * 100;
+      const lift = (prob / 100) / ((itemCnt.get(b) || 1) / totalB);
+      return { a, b, cnt, prob, lift };
+    }).sort((x, y) => y.prob - x.prob || y.cnt - x.cnt);
+
+    const tripleRules = Array.from(tripleCnt.entries())
+      .filter(([, cnt]) => cnt >= 2)
+      .map(([k, cnt]) => {
+        const [a, b, c] = k.split("||");
+        const pA = (itemCnt.get(a) || 1) / totalB;
+        const pB = (itemCnt.get(b) || 1) / totalB;
+        const pC = (itemCnt.get(c) || 1) / totalB;
+        const expectedProb = pA * pB * pC;
+        const lift = expectedProb > 0 ? (cnt / totalB) / expectedProb : 1;
+        return { a, b, c, cnt, lift };
+      })
+      .sort((x, y) => y.cnt - x.cnt || y.lift - x.lift);
+
+    const threeItemOrdersCount = Array.from(baskets.values()).filter(s => s.size >= 3).length;
+
+    stage.innerHTML = `
+      <div class="section-head">
+        <h2 class="mono">04 // Association Rules: 2-Item &amp; 3-Item Co-Occurrence Rankings (Up to ${RANK_DISPLAY_LIMIT})</h2>
+        <span class="mono" style="font-size:12px;color:var(--muted)">BASKETS: ${totalB} | 3+ ITEMS: ${threeItemOrdersCount} ORDERS</span>
+      </div>
+      <div class="ai-banner">
+        <strong>Co-Purchase Insights:</strong> Ranks 2-item co-purchase probability (Item A + Item B) alongside 3-item bundles that occurred <strong>at least twice</strong> in historical orders.
+      </div>
+      <div class="grid-2">
+        <div class="card-box">
+          <h3><span>2-Item Bundle Ranking (A + B)</span><span class="mono" style="font-size:11px;color:var(--cyan)">TOP ${Math.min(RANK_DISPLAY_LIMIT, pairRules.length)}</span></h3>
+          <table>
+            <thead><tr><th>Rank</th><th>Bundle Pair</th><th>Co-Buy Rate</th><th>Count / Lift</th></tr></thead>
+            <tbody>
+              ${pairRules.slice(0, RANK_DISPLAY_LIMIT).map((r, i) => `
+                <tr>
+                  <td><span class="rank-badge ${i === 0 ? "rank-1" : ""}">${i + 1}</span></td>
+                  <td><strong class="mono" style="color:var(--cyan)">${r.a}</strong> + <strong class="mono" style="color:var(--magenta)">${r.b}</strong></td>
+                  <td style="min-width:130px">
+                    <div class="mono"><strong>${r.prob.toFixed(1)}%</strong></div>
+                    <div class="meter"><span style="width:${Math.min(100, r.prob)}%"></span></div>
+                  </td>
+                  <td class="mono">${r.cnt}x / ${r.lift.toFixed(2)}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+        <div class="card-box">
+          <h3><span>3-Item Bundle Ranking (A + B + C) *Repeats 2+ times</span><span class="mono" style="font-size:11px;color:var(--emerald)">TOP ${Math.min(RANK_DISPLAY_LIMIT, tripleRules.length)}</span></h3>
+          ${tripleRules.length ? `
+          <table>
+            <thead><tr><th>Rank</th><th>3-Item Bundle</th><th>Occurrences</th><th>Lift</th></tr></thead>
+            <tbody>
+              ${tripleRules.slice(0, RANK_DISPLAY_LIMIT).map((r, i) => `
+                <tr>
+                  <td><span class="rank-badge ${i === 0 ? "rank-1" : ""}">${i + 1}</span></td>
+                  <td>
+                    <strong class="mono" style="color:var(--cyan)">${r.a}</strong> +
+                    <strong class="mono" style="color:var(--magenta)">${r.b}</strong> +
+                    <strong class="mono" style="color:var(--emerald)">${r.c}</strong>
+                  </td>
+                  <td class="mono" style="color:var(--emerald)"><strong>${r.cnt}x</strong></td>
+                  <td class="mono">${r.lift.toFixed(2)}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>` : `
+          <div style="padding:24px 12px;color:var(--muted);font-size:13px">
+            No 3-item bundle patterns (A + B + C) with 2 or more historical occurrences were found in this dataset.
+          </div>`}
+        </div>
+      </div>
+    `;
+  }
+
+  else if (activeTab === "svm") {
+    const scored = an.customers.map(c => {
+      const expectedCycle = c.avgInterval || 35;
+      const cycleRatio = c.recencyDays / expectedCycle;
+      let buyProb = 0;
+      if (c.freq >= 2) {
+        buyProb = Math.max(5, Math.min(96, Math.round(92 - Math.abs(1.0 - cycleRatio) * 48 + c.freq * 3)));
+      } else {
+        buyProb = Math.max(5, Math.min(75, Math.round(68 - c.recencyDays * 0.6)));
+      }
+      const dormantProb = Math.max(4, Math.min(98, Math.round(c.recencyDays * 0.85 + (c.freq === 1 ? 18 : 0))));
+      return { ...c, buyProb, dormantProb };
+    });
+
+    const likelyBuyers = [...scored].filter(c => c.dormantProb < 65).sort((a, b) => b.buyProb - a.buyProb);
+    const dormantUsers = [...scored].filter(c => c.dormantProb >= 55).sort((a, b) => b.dormantProb - a.dormantProb);
+    cachedSvmLists = { likely: likelyBuyers, dormant: dormantUsers };
+
+    stage.innerHTML = `
+      <div class="section-head">
+        <h2 class="mono">05 // High-Intent Buyers &amp; Dormant Risk Customers (Up to ${RANK_DISPLAY_LIMIT} per list)</h2>
+        <div class="dl-toolbar">
+          <select class="dl-unit mono" id="svmLimitSel">
+            <option value="50" ${svmDlLimit === "50" ? "selected" : ""}>DL Limit: Top 50</option>
+            <option value="100" ${svmDlLimit === "100" ? "selected" : ""}>DL Limit: Top 100</option>
+            <option value="all" ${svmDlLimit === "all" ? "selected" : ""}>DL Limit: All</option>
+          </select>
+        </div>
+      </div>
+      <div class="ai-banner">
+        <strong>How the scores work:</strong> Each customer gets a rule-based <strong>score (0-100)</strong> from purchase cadence, order count, and days since the last order. It is <strong>not a statistical probability</strong>; it is a <strong>guide for ranking customers</strong>. For repeat customers the score is higher when the days since the last order are close to their average interval; for one-time customers it is higher the more recent the order.
+      </div>
+      <div class="grid-2">
+        <div class="card-box">
+          <h3>
+            <span>Likely Next-Order Customers</span>
+            <span style="display:flex;align-items:center;gap:8px">
+              <span class="pill-hot mono">HIGH INTENT</span>
+              <button class="btn-dl mono" id="dlLikelyBtn">CSV DL</button>
+            </span>
+          </h3>
+          <table>
+            <thead><tr><th>Customer ID</th><th>Buy Score</th><th>Last Order</th><th>Last Spend</th><th>Orders</th></tr></thead>
+            <tbody>
+              ${likelyBuyers.slice(0, RANK_DISPLAY_LIMIT).map(c => `
+                <tr>
+                  <td class="mono"><strong>${__esc(c.custId)}</strong></td>
+                  <td class="mono" style="color:var(--emerald)"><strong>${c.buyProb}</strong></td>
+                  <td class="mono">${c.lastDate} (${c.recencyDays}d ago)</td>
+                  <td class="mono">${__fmt(__rd(c.lastAmount))}</td>
+                  <td class="mono">${c.freq}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+        <div class="card-box">
+          <h3>
+            <span>High Dormancy Risk Customers</span>
+            <span style="display:flex;align-items:center;gap:8px">
+              <span class="pill-dormant mono">DORMANT RISK</span>
+              <button class="btn-dl mono" id="dlDormantBtn">CSV DL</button>
+            </span>
+          </h3>
+          <table>
+            <thead><tr><th>Customer ID</th><th>Dormant Risk Score</th><th>Last Order</th><th>Last Spend</th><th>Orders</th></tr></thead>
+            <tbody>
+              ${dormantUsers.slice(0, RANK_DISPLAY_LIMIT).map(c => `
+                <tr>
+                  <td class="mono"><strong>${__esc(c.custId)}</strong></td>
+                  <td class="mono" style="color:var(--magenta)"><strong>${c.dormantProb}</strong></td>
+                  <td class="mono">${c.lastDate} (${c.recencyDays}d ago)</td>
+                  <td class="mono">${__fmt(__rd(c.lastAmount))}</td>
+                  <td class="mono">${c.freq}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("svmLimitSel").addEventListener("change", e => {
+      svmDlLimit = e.target.value;
+    });
+
+    const svmHeaders = ["Customer ID", "Buy Score (0-100)", "Dormant Risk Score (0-100)", "Last Order Date", "Days Since Last Order", "Last Order Amount", "Order Count"];
+    const toSvmRows = arr => arr.map(c => [c.custId, c.buyProb, c.dormantProb, c.lastDate, c.recencyDays, __rd(c.lastAmount), c.freq]);
+
+    document.getElementById("dlLikelyBtn").addEventListener("click", () => {
+      const target = applyLimit(cachedSvmLists.likely, svmDlLimit);
+      downloadCSV(`high_intent_customers_${svmDlLimit}.csv`, svmHeaders, toSvmRows(target));
+    });
+
+    document.getElementById("dlDormantBtn").addEventListener("click", () => {
+      const target = applyLimit(cachedSvmLists.dormant, svmDlLimit);
+      downloadCSV(`dormant_risk_customers_${svmDlLimit}.csv`, svmHeaders, toSvmRows(target));
+    });
+  }
+}
+
+function __custHint(n, m) {
+  const el = document.getElementById("custHint"); if (!el) return;
+  const avg = n ? Math.round(m / n * 10) / 10 : 0;
+  const hs = parseReport.headers || [];
+  const idxs = (custPick.a === "auto" ? [parseReport.autoCustIdx] : custPick.a === "none" ? [] : [parseInt(custPick.a, 10)]).filter(i => i >= 0);
+  const looksName = idxs.length > 0 && idxs.every(i => { const k = __normKey(hs[i]); return !/id|番号|mail|メール/.test(k) && /名|氏|name/.test(k); });
+  const out = [`Customers ${n} / Orders ${m} (avg ${avg} orders per customer)`];
+  if (m > 0 && n >= m * 0.9) out.push("The number of customers is almost the same as the number of orders, so repeat-purchase analysis will not be meaningful. Please review the column choice.");
+  if (looksName) out.push("Names can merge different people with the same name, or split one person by spelling variants. If you have a customer ID or e-mail column, it is recommended.");
+  el.textContent = out.join(" / ");
+}
+function populateCustPick() {
+  const box = document.getElementById("custPick"), a = document.getElementById("custColA"), b = document.getElementById("custColB");
+  if (!box || !a || !b) return;
+  const hs = parseReport.headers || [];
+  const opt = (v, x) => `<option value="${__esc(v)}">${__esc(x)}</option>`;
+  const cols = hs.map((h, i) => opt(String(i), h || `Column ${i + 1}`)).join("");
+  const autoName = parseReport.autoCustIdx >= 0 ? hs[parseReport.autoCustIdx] : "-";
+  a.innerHTML = opt("auto", `Auto (${autoName})`) + opt("none", "Do not use (each order = a separate customer)") + cols;
+  b.innerHTML = opt("", "Do not combine") + cols;
+  a.value = custPick.a; b.value = custPick.b;
+  box.style.display = "";
+}
+function runAnalysis() {
+  rows = parseCSV(lastText);
+  cachedAnalytics = buildAnalytics(rows);
+  const orderCount = new Set(rows.map(r => r.orderId)).size;
+  const custCount = new Set(rows.map(r => r.custId)).size;
+  document.getElementById("statusPill").innerHTML = `<span class="pulse"></span>ACTIVE // ${rows.length} VALID ROWS`;
+  document.getElementById("fileInfo").textContent =
+    `Loaded: ${lastName} (${rows.length} valid rows / ${skippedRowCount} skipped / ${orderCount} orders)` + __note();
+  __custHint(custCount, orderCount);
+  renderKPIs(cachedAnalytics);
+  renderStage();
+}
+function loadFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    const buf = e.target.result;
+    let text = new TextDecoder("utf-8").decode(buf);
+    if (text.includes("\ufffd")) text = new TextDecoder("shift-jis").decode(buf);
+    lastText = text; lastName = file.name; custPick = { a: "auto", b: "" };
+    runAnalysis();
+    populateCustPick();
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+document.getElementById("pickBtn").addEventListener("click", () => document.getElementById("csvFile").click());
+document.getElementById("csvFile").addEventListener("change", e => loadFile(e.target.files[0]));
+["custColA", "custColB"].forEach(id => document.getElementById(id).addEventListener("change", () => {
+  custPick = { a: document.getElementById("custColA").value, b: document.getElementById("custColB").value };
+  if (lastText) runAnalysis();
+}));
+
+const dz = document.getElementById("dropZone");
+dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("dragover"); });
+dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+dz.addEventListener("drop", e => {
+  e.preventDefault();
+  dz.classList.remove("dragover");
+  if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]);
+});
+
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    activeTab = btn.dataset.tab;
+    renderStage();
+  });
+});
+
+
+renderKPIs(null);
+renderStage();
+</script>
+<script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch((err) => {
+      console.warn("SW registration failed:", err);
+    });
+  });
+}
+</script>
+</body>
+</html>
