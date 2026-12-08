@@ -1,9 +1,7 @@
 {
   "id": "./",
-  "name": "NEXUSSALESINTELLIGENCE
-Public",
-  "short_name": "NEXUSSALESINTELLIGENCE
-Public",
+  "name": "NEXUSSALESINTELLIGENCE",
+  "short_name": "NEXUSSALESINTELLIGENCE",
   "description": "100% local, offline CSV sales analytics, customer segmentation, and 3-scenario revenue forecasting.",
   "start_url": "./index.html",
   "scope": "./",
